@@ -163,6 +163,30 @@ command line.
 Vito allows you to sync the database users that are created manually on the server with the Vito's database management
 system.
 
+A sync stores each user with the permission that its grants on the server give: `read`, `write` or `admin`. If a user has
+different levels on several databases, Vito stores the lowest one. For a user that is already linked to databases in Vito, a
+sync can lower the permission when the server shows less, but it never raises it. Vito applies the stored permission the next
+time you link the user. In PostgreSQL, it also applies it when you link another user to one of its databases or unlink one
+from it.
+
+A sync links a user only to the databases where its access matches that permission:
+
+- In MySQL and MariaDB, a database is linked when the user can read the whole database. Grants on single tables or columns
+  don't count.
+- In PostgreSQL, a user that was set up outside Vito is linked to a database only when its access there is exactly `read`,
+  `write` or `admin`, as Vito grants them. A user that can read only some tables, or an application user that can write but has
+  no `REFERENCES` and `TRIGGER` privileges, is not linked, so Vito never changes its access. If such a user has different
+  levels on several databases, only the databases with the lowest level are linked. A `read` user also gets `SELECT` on the
+  sequences of the database when Vito applies its permission.
+
+When Vito can't tell the level of a user, for example because a database refuses connections, a new user is stored as `read`
+without databases. A user that is already linked keeps its permission and is not linked to more databases. The same happens
+when the server shows a higher level than the stored one.
+
+To manage a user that a sync didn't link to a database, link it yourself. It then gets the permission that Vito shows for it.
+In PostgreSQL, Vito can't delete a user that still has grants in a database it isn't linked to. Link it to that database
+first, or remove the grants on the server.
+
 In MySQL and MariaDB, a user can have access to databases by a pattern, such as `tenant_%`, or to a database that Vito
 doesn't know. Vito shows these names, but can't change the permission or host of such a user until you link it to databases.
 After that, it has access to only those databases. If a database exists on the server, [sync](#sync-databases) the databases

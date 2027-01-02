@@ -99,6 +99,19 @@ test('get users links a postgresql user only to databases it owns or was granted
     SSH::assertExecutedContains('(d.datdba = r.oid OR EXISTS (SELECT 1 FROM aclexplode(d.datacl) a WHERE a.grantee = r.oid))');
 });
 
+test('get users links a postgresql role that vito did not link only where its grants match one level', function () {
+    $database = $this->server->database();
+    $database->update(['name' => 'postgresql']);
+
+    SSH::fake();
+
+    $database->handler()->getUsers();
+
+    SSH::assertExecutedContains("SELECT format(', (%s, %s, %s, %s)', r.oid, d.oid, l.level, (s.level > 0)::text)");
+    SSH::assertExecutedContains('WHEN s.level = 0 THEN CASE');
+    SSH::assertExecutedContains('AND NOT EXISTS (SELECT 1 FROM l x WHERE x.role = r.oid AND x.database = d.oid AND NOT x.managed AND x.level IS DISTINCT FROM t.level)');
+});
+
 /**
  * @return array<int, array<int, mixed>>
  */

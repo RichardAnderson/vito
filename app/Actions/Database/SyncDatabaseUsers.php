@@ -58,13 +58,15 @@ class SyncDatabaseUsers
             /** @var ?DatabaseUser $databaseUser */
             $databaseUser = $query->first();
 
+            $live = DatabaseUserPermission::tryFrom($user[3] ?? '');
+
             if ($databaseUser === null) {
                 $service->databaseUsers()->create([
                     'server_id' => $service->server_id,
                     'username' => $user[0],
                     'host' => $user[1],
-                    'databases' => $databases,
-                    'permission' => DatabaseUserPermission::tryFrom($user[3] ?? '') ?? DatabaseUserPermission::READ,
+                    'databases' => $live === null ? [] : $databases,
+                    'permission' => $live ?? DatabaseUserPermission::READ,
                     'status' => DatabaseUserStatus::READY,
                 ]);
 
@@ -72,10 +74,13 @@ class SyncDatabaseUsers
             }
 
             if ($databaseUser->environment_attachment_id === null) {
-                $live = DatabaseUserPermission::tryFrom($user[3] ?? '');
                 $levels = array_column(DatabaseUserPermission::cases(), 'value');
-                if ($live !== null && $databases !== [] && array_search($live->value, $levels, true) < array_search($databaseUser->permission->value, $levels, true)) {
+                $lower = $live !== null && array_search($live->value, $levels, true) < array_search($databaseUser->permission->value, $levels, true);
+                if ($live !== null && $databases !== [] && ($lower || ! $databaseUser->databases)) {
                     $databaseUser->permission = $live;
+                }
+                if ($live !== $databaseUser->permission) {
+                    $databases = array_values(array_intersect($databases, (array) $databaseUser->databases));
                 }
                 $databaseUser->databases = $databases;
                 $databaseUser->save();

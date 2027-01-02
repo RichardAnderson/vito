@@ -658,7 +658,7 @@ test('sync database users stores the level of the grants and never raises it', f
     ]);
 })->with(['mysql', 'mariadb', 'postgresql']);
 
-test('sync database users stores read for a new user with an unknown level and keeps the level of an existing one', function (string $level) {
+test('sync database users links a new user with an unknown level to no database and keeps the level of an existing one', function (string $level) {
     $this->actingAs($this->user);
 
     vitoPestFeatureDatabaseUserTestUsePostgresql();
@@ -672,16 +672,64 @@ test('sync database users stores read for a new user with an unknown level and k
     ]);
 
     SSH::fake(vitoPestFeatureDatabaseUserTestUsersOutput('postgresql', [
-        'existing' => [$level, 'shop'],
+        'existing' => [$level, 'shop|blog'],
         'created' => [$level, 'shop'],
     ]));
 
     $this->patch(route('database-users.sync', ['server' => $this->server]))
         ->assertSessionDoesntHaveErrors();
 
+    $created = DatabaseUser::query()->where('username', 'created')->sole();
+
     expect($existing->refresh()->permission)->toBe(DatabaseUserPermission::ADMIN)
-        ->and(DatabaseUser::query()->where('username', 'created')->sole()->permission)->toBe(DatabaseUserPermission::READ);
+        ->and($existing->databases)->toBe(['shop'])
+        ->and($created->permission)->toBe(DatabaseUserPermission::READ)
+        ->and($created->databases)->toBe([]);
 })->with(['blank' => '', 'unrecognised' => 'owner']);
+
+test('sync database users links no new database to a linked user whose grants give more than its stored level', function (string $engine) {
+    $this->actingAs($this->user);
+
+    if ($engine === 'postgresql') {
+        vitoPestFeatureDatabaseUserTestUsePostgresql();
+    } else {
+        vitoPestFeatureDatabaseUserTestUseEngine($engine);
+    }
+
+    foreach (['higher' => 'read', 'same' => 'write', 'lower' => 'admin', 'unlinked' => 'read'] as $username => $permission) {
+        DatabaseUser::factory()->create([
+            'server_id' => $this->server,
+            'username' => $username,
+            'host' => $engine === 'postgresql' ? '' : 'localhost',
+            'databases' => $username === 'unlinked' ? [] : ['shop', 'gone'],
+            'permission' => $permission,
+        ]);
+    }
+
+    $separator = $engine === 'postgresql' ? '|' : "\t";
+
+    SSH::fake(vitoPestFeatureDatabaseUserTestUsersOutput($engine, [
+        'higher' => ['write', "shop{$separator}blog"],
+        'same' => ['write', "shop{$separator}blog"],
+        'lower' => ['write', "shop{$separator}blog"],
+        'unlinked' => ['write', "shop{$separator}blog"],
+    ]));
+
+    $this->patch(route('database-users.sync', ['server' => $this->server]))
+        ->assertSessionDoesntHaveErrors();
+
+    expect(DatabaseUser::query()->pluck('permission', 'username')->all())->toEqual([
+        'higher' => DatabaseUserPermission::READ,
+        'same' => DatabaseUserPermission::WRITE,
+        'lower' => DatabaseUserPermission::WRITE,
+        'unlinked' => DatabaseUserPermission::WRITE,
+    ])->and(DatabaseUser::query()->get()->pluck('databases', 'username')->all())->toEqual([
+        'higher' => ['shop'],
+        'same' => ['shop', 'blog'],
+        'lower' => ['shop', 'blog'],
+        'unlinked' => ['shop', 'blog'],
+    ]);
+})->with(['mysql', 'mariadb', 'postgresql']);
 
 test('sync database users keeps the level of a user that an environment manages', function () {
     $this->actingAs($this->user);
